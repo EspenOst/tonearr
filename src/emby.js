@@ -203,8 +203,9 @@ function artistOf(item, idx) {
 }
 
 /**
- * What an Emby user has played lately, per artist: MB artist id -> { mbid, name, plays, lastPlayed (ms),
- * favourite, favouriteAlbums, favouriteTracks }. Only tracks last played within RECENT_DAYS count. Emby only
+ * What an Emby user has played lately, per artist: MB artist id -> { mbid, name, plays, recency
+ * (0 = played last), favourite, favouriteAlbums, favouriteTracks }. Tracks last played more than
+ * RECENT_DAYS ago are left out (when Emby knows the date). Emby only
  * keeps each track's total play count and last play date, so a track played again lately counts
  * with all its plays. Favourites only add to artists played lately. Artists without a MusicBrainz
  * ID are left out.
@@ -218,15 +219,16 @@ export async function listening(userId, idx) {
   ]);
   const out = new Map();
   const since = Date.now() - RECENT_DAYS * 864e5;
+  // Some clients only mark tracks as played: Emby then has no date or play count, but still sorts
+  // them by when they were played. So the order says what was played last; a date, when there is
+  // one, also leaves out what was played too long ago.
   for (const t of played?.Items || []) {
     const at = Date.parse(t.UserData?.LastPlayedDate || '');
-    if (!(at > since)) continue;
+    if (at && !(at > since)) continue;
     const a = artistOf(t, idx);
     if (!a) continue;
-    if (!out.has(a.mbid)) out.set(a.mbid, { ...a, plays: 0, lastPlayed: 0, favourite: false, favouriteAlbums: 0, favouriteTracks: 0 });
-    const e = out.get(a.mbid);
-    e.plays += t.UserData.PlayCount || 1;
-    e.lastPlayed = Math.max(e.lastPlayed, at);
+    if (!out.has(a.mbid)) out.set(a.mbid, { ...a, plays: 0, recency: out.size, favourite: false, favouriteAlbums: 0, favouriteTracks: 0 });
+    out.get(a.mbid).plays += t.UserData?.PlayCount || 1;
   }
   for (const item of favourites?.Items || []) {
     const e = out.get(artistOf(item, idx)?.mbid);

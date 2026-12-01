@@ -402,11 +402,11 @@ async function buildProfile(userId) {
   const listening = await emby.listening(userId, idx);
   const all = [...listening.values()]
     .filter((a) => !mb.isBlockedArtist(a.mbid, a.name))
-    .map((a) => ({ mbid: a.mbid, name: a.name, score: score(a), lastPlayed: a.lastPlayed }));
+    .map((a) => ({ mbid: a.mbid, name: a.name, score: score(a), recency: a.recency }));
   return {
     at: Date.now(),
     artists: [...all].sort((a, b) => b.score - a.score).slice(0, TOP_ARTISTS),
-    recent: [...all].sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, RECENT_ARTISTS),
+    recent: [...all].sort((a, b) => a.recency - b.recency).slice(0, RECENT_ARTISTS),
   };
 }
 

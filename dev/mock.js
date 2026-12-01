@@ -70,6 +70,12 @@ http.createServer(async (req, res) => {
     const l = listening[decodeURIComponent(userItems[1])] || { played: [], favourites: [] };
     const filters = u.searchParams.get('Filters') || '';
     let items = filters.includes('IsFavorite') ? l.favourites : filters.includes('IsPlayed') ? l.played : [];
+    if (u.searchParams.get('SortBy') === 'DatePlayed') {
+      items = [...items].sort((a, b) => b.UserData.LastPlayedDate.localeCompare(a.UserData.LastPlayedDate));
+    }
+    // MOCK_MARKED_ONLY=1: like a client that only marks tracks as played – Emby sorts them by when
+    // that happened, but has no play count or date to show
+    if (process.env.MOCK_MARKED_ONLY) items = items.map((i) => ({ ...i, UserData: { ...i.UserData, PlayCount: 0, LastPlayedDate: undefined } }));
     // Like Emby: play counts and dates only when asked for
     if (u.searchParams.get('EnableUserData') !== 'true') items = items.map(({ UserData, ...i }) => i);
     return json(res, 200, { Items: items, TotalRecordCount: items.length });
