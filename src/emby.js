@@ -181,7 +181,7 @@ export function findArtist(idx, { mbid, name }) {
 
 // ---------- Listening history ----------
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const RECENT_DAYS = 90;
+const RECENT_DAYS = 183; // about six months – only artists played this recently count
 
 /** The MusicBrainz artist of a track, album or artist item – the album artist first, so guests don't count. */
 function artistOf(item, idx) {
@@ -203,32 +203,33 @@ function artistOf(item, idx) {
 }
 
 /**
- * What an Emby user plays, per artist: MB artist id -> { mbid, name, plays, recentPlays, favourite,
- * favouriteAlbums, favouriteTracks }. Artists without a MusicBrainz ID are left out.
+ * What an Emby user has played lately, per artist: MB artist id -> { mbid, name, plays, lastPlayed (ms),
+ * favourite, favouriteAlbums, favouriteTracks }. Only tracks last played within RECENT_DAYS count. Emby only
+ * keeps each track's total play count and last play date, so a track played again lately counts
+ * with all its plays. Favourites only add to artists played lately. Artists without a MusicBrainz
+ * ID are left out.
  */
 export async function listening(userId, idx) {
-  const base = `/Users/${encodeURIComponent(userId)}/Items?Recursive=true&Fields=ProviderIds&EnableImages=false`;
+  // Without EnableUserData, Emby leaves out play counts and dates – every track would count once
+  const base = `/Users/${encodeURIComponent(userId)}/Items?Recursive=true&Fields=ProviderIds&EnableImages=false&EnableUserData=true`;
   const [played, favourites] = await Promise.all([
-    embyFetch(`${base}&IncludeItemTypes=Audio&Filters=IsPlayed&SortBy=PlayCount,DatePlayed&SortOrder=Descending&Limit=5000`),
+    embyFetch(`${base}&IncludeItemTypes=Audio&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&Limit=5000`),
     embyFetch(`${base}&IncludeItemTypes=Audio,MusicAlbum,MusicArtist&Filters=IsFavorite&Limit=2000`),
   ]);
   const out = new Map();
-  const entry = (item) => {
-    const a = artistOf(item, idx);
-    if (!a) return null;
-    if (!out.has(a.mbid)) out.set(a.mbid, { ...a, plays: 0, recentPlays: 0, favourite: false, favouriteAlbums: 0, favouriteTracks: 0 });
-    return out.get(a.mbid);
-  };
-  const recent = Date.now() - RECENT_DAYS * 864e5;
+  const since = Date.now() - RECENT_DAYS * 864e5;
   for (const t of played?.Items || []) {
-    const e = entry(t);
-    if (!e) continue;
-    const n = t.UserData?.PlayCount || 1;
-    e.plays += n;
-    if (Date.parse(t.UserData?.LastPlayedDate || '') > recent) e.recentPlays += n;
+    const at = Date.parse(t.UserData?.LastPlayedDate || '');
+    if (!(at > since)) continue;
+    const a = artistOf(t, idx);
+    if (!a) continue;
+    if (!out.has(a.mbid)) out.set(a.mbid, { ...a, plays: 0, lastPlayed: 0, favourite: false, favouriteAlbums: 0, favouriteTracks: 0 });
+    const e = out.get(a.mbid);
+    e.plays += t.UserData.PlayCount || 1;
+    e.lastPlayed = Math.max(e.lastPlayed, at);
   }
   for (const item of favourites?.Items || []) {
-    const e = entry(item);
+    const e = out.get(artistOf(item, idx)?.mbid);
     if (!e) continue;
     if (item.Type === 'MusicArtist') e.favourite = true;
     else if (item.Type === 'MusicAlbum') e.favouriteAlbums++;

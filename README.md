@@ -124,8 +124,8 @@ The start page has rows of suggestions:
 
 - **New releases:** albums and EPs from the last 90 days, newest first.
 - **Coming soon:** albums and EPs with a release date in the next 90 days. Requesting one monitors it in Lidarr, which grabs it once it is out.
-- **More from artists you play:** albums you don't have by the artists you play most in Emby.
-- **You might like:** artists similar to the ones you play that aren't on the server, in Lidarr or requested yet. Click one to see their albums.
+- **More from artists you play:** albums you don't have by the artists you have played in Emby the last six months, the most recently played artists first.
+- **You might like:** artists similar to the ones you have played the last six months that aren't on the server, in Lidarr or requested yet. Click one to see their albums.
 - **Missing from the collection:** for each artist on the server, their best-known studio album that you don't have, classics first.
 - **Popular now:** the most played albums on ListenBrainz this month, one per artist.
 - **Requested by others:** the latest albums other users have requested (without their names).

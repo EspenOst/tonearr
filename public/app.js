@@ -188,7 +188,7 @@ function renderLogin() {
 const SHELVES = {
   new: ['New releases', 'From artists on the server, in Lidarr or requested here'],
   upcoming: ['Coming soon', 'Request now and Lidarr grabs it when it is out'],
-  yours: ['More from artists you play', 'Based on what you listen to in Emby'],
+  yours: ['More from artists you play', 'Based on what you have played in Emby the last six months'],
   similar: ['You might like', 'Artists similar to the ones you play, not on the server yet'],
   missing: ['Missing from the collection', 'The best-known albums by artists on the server'],
   popular: ['Popular now', 'Most played on ListenBrainz this month'],

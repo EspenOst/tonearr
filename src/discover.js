@@ -5,7 +5,7 @@
 //  - Missing from the collection: the best-known studio albums by artists on the server, measured by
 //    how many editions MusicBrainz has of each. Looked up per artist in the background (at low
 //    priority, so searches go first) and cached in data/artist-albums.json.
-//  - For each user: missing albums by the artists they play most in Emby, and similar artists that
+//  - For each user: missing albums by the artists they have played in Emby the last six months (most recently played first), and similar artists that
 //    aren't on the server (ListenBrainz' similar artists, cached in data/similar-artists.json, with
 //    pictures from Lidarr). Play counts never leave the server – only artist IDs are looked up.
 // Release types come from MusicBrainz (ListenBrainz only gives the primary type, or none at all).
@@ -378,27 +378,31 @@ async function needImages(artists) {
 }
 
 // ---------- What each user plays ----------
-const PROFILE_TTL = 6 * 3600 * 1000;
-const TOP_ARTISTS = 25;
+const PROFILE_TTL = 3600 * 1000; // short, so the most recently played artists stay first
+const TOP_ARTISTS = 25; // the most played – similar artists are based on these
+const RECENT_ARTISTS = 60; // the most recently played – their missing albums are suggested
 const SIMILAR_FROM = 10; // similar artists are looked up for this many of a user's top artists
 const MAX_SIMILAR = 40;
 const DIVERSITY = 0.75;
-const profiles = new Map(); // Emby user id -> { at, artists: [{ mbid, name, score }], loading }
+// Emby user id -> { at, artists: most played first, recent: most recently played first, loading }
+const profiles = new Map();
 
-// Plays count double when recent; favourites add to the artist's score
+// Plays from the last six months; favourites add to the artist's score
 function score(a) {
-  return a.plays + a.recentPlays + (a.favourite ? 25 : 0) + a.favouriteAlbums * 10 + a.favouriteTracks * 3;
+  return a.plays + (a.favourite ? 25 : 0) + a.favouriteAlbums * 10 + a.favouriteTracks * 3;
 }
 
 async function buildProfile(userId) {
   const idx = await emby.getIndex();
   const listening = await emby.listening(userId, idx);
-  const artists = [...listening.values()]
+  const all = [...listening.values()]
     .filter((a) => !mb.isBlockedArtist(a.mbid, a.name))
-    .map((a) => ({ mbid: a.mbid, name: a.name, score: score(a) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, TOP_ARTISTS);
-  return { at: Date.now(), artists };
+    .map((a) => ({ mbid: a.mbid, name: a.name, score: score(a), lastPlayed: a.lastPlayed }));
+  return {
+    at: Date.now(),
+    artists: [...all].sort((a, b) => b.score - a.score).slice(0, TOP_ARTISTS),
+    recent: [...all].sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, RECENT_ARTISTS),
+  };
 }
 
 /** The user's profile. Waits the first time; after that a stale one is used while it is rebuilt. */
@@ -408,7 +412,7 @@ async function profileFor(userId) {
   const loading = buildProfile(userId)
     .catch((e) => {
       console.error(`[discover] Could not read what the user plays in Emby: ${e.message}`);
-      return { at: Date.now() - PROFILE_TTL + RETRY_AFTER, artists: [] };
+      return { at: Date.now() - PROFILE_TTL + RETRY_AFTER, artists: [], recent: [] };
     })
     .then((np) => { profiles.set(userId, np); return np; });
   profiles.set(userId, { ...p, loading });
@@ -477,9 +481,10 @@ function pickAlbums(artists, annotate, limit, rounds = 1) {
 export async function personalShelves(userId, idx, annotate, limit) {
   const profile = await profileFor(userId);
   if (!profile.artists.length) return null;
-  needAlbums(profile.artists);
-  const yours = pickAlbums(profile.artists, annotate, limit, 2);
-  const shelves = { yours: { items: yours, pending: !yours.length && profile.artists.some((a) => albumStore.stale(a.mbid)) } };
+  // Missing albums by the most recently played artists first, one per artist per round
+  needAlbums(profile.recent);
+  const yours = pickAlbums(profile.recent, annotate, limit, 2);
+  const shelves = { yours: { items: yours, pending: !yours.length && profile.recent.some((a) => albumStore.stale(a.mbid)) } };
   if (config.listenbrainzEnabled) {
     const sources = profile.artists.slice(0, SIMILAR_FROM);
     needSimilar(sources);

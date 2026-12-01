@@ -36,6 +36,7 @@ const listening = {
       track(embyArtists[0], 'Paranoid Android', 42, daysAgo(2)),
       track(embyArtists[0], 'Karma Police', 30, daysAgo(10)),
       track(embyArtists[1], 'Battery', 8, daysAgo(400)),
+      track(embyArtists[2], 'Black Dog', 1, daysAgo(1)), // played last, but least
     ],
     favourites: [{ ...embyArtists[1], Type: 'MusicArtist' }],
   },
@@ -68,7 +69,9 @@ http.createServer(async (req, res) => {
   if (userItems) {
     const l = listening[decodeURIComponent(userItems[1])] || { played: [], favourites: [] };
     const filters = u.searchParams.get('Filters') || '';
-    const items = filters.includes('IsFavorite') ? l.favourites : filters.includes('IsPlayed') ? l.played : [];
+    let items = filters.includes('IsFavorite') ? l.favourites : filters.includes('IsPlayed') ? l.played : [];
+    // Like Emby: play counts and dates only when asked for
+    if (u.searchParams.get('EnableUserData') !== 'true') items = items.map(({ UserData, ...i }) => i);
     return json(res, 200, { Items: items, TotalRecordCount: items.length });
   }
   if (p === '/Items') {
