@@ -5,7 +5,8 @@
 //  - Missing from the collection: the best-known studio albums by artists on the server, measured by
 //    how many editions MusicBrainz has of each. Looked up per artist in the background (at low
 //    priority, so searches go first) and cached in data/artist-albums.json.
-//  - For each user: missing albums by the artists they have played in Emby the last six months (most recently played first), and similar artists that
+//  - For each user: every missing studio album by the artists they have played in Emby the last six
+//    months (most recently played first, best-known albums first), and similar artists that
 //    aren't on the server (ListenBrainz' similar artists, cached in data/similar-artists.json, with
 //    pictures from Lidarr). Play counts never leave the server – only artist IDs are looked up.
 // Release types come from MusicBrainz (ListenBrainz only gives the primary type, or none at all).
@@ -84,7 +85,7 @@ function cachedList(name, fetcher, ttl) {
 }
 
 /** Per-artist data kept in a JSON file in the data directory: { artists: { mbid: { at, ... } } } */
-function artistStore(name, ttl) {
+function artistStore(name, ttl, current = () => true) {
   const file = path.join(config.dataDir, name);
   const store = { artists: {} };
   if (existsSync(file)) {
@@ -94,7 +95,11 @@ function artistStore(name, ttl) {
       console.error(`[discover] Could not read ${name}: ${e.message}`);
     }
   }
-  store.stale = (mbid) => !(Date.now() - (store.artists[mbid]?.at || 0) < ttl);
+  // An entry in an older format is stale too, but is still used until it has been looked up again
+  store.stale = (mbid) => {
+    const e = store.artists[mbid];
+    return !(e && Date.now() - (e.at || 0) < ttl && current(e));
+  };
   store.save = () => {
     try {
       mkdirSync(config.dataDir, { recursive: true });
@@ -224,26 +229,26 @@ function collectionArtists(idx) {
   return [...out.values()].filter((a) => !mb.isBlockedArtist(a.mbid, a.name)).slice(0, MAX_ARTISTS);
 }
 
-// ---------- Best-known albums per artist ----------
-const MIN_SHARE = 0.2; // an album needs at least 20% of the editions of the artist's best-known album
+// ---------- Studio albums per artist ----------
+const MIN_SHARE = 0.2; // best-known: at least 20% of the editions of the artist's best-known album
 const PER_ARTIST = 8;
 const MAX_MATCHES = 100; // more studio albums than this (classical composers etc.): no reliable ranking
 
-// artists: mbid -> { at, albums: [release group + releases (number of editions)] }
-const albumStore = artistStore('artist-albums.json', 30 * 864e5);
+// artists: mbid -> { at, all: true, albums: [release group + releases (number of editions)] }, every
+// studio album, best-known first. Entries without `all` only hold the best-known ones (older format).
+const albumStore = artistStore('artist-albums.json', 30 * 864e5, (e) => e.all);
 
 async function lookUpAlbums(artist) {
   const { total, albums } = await mb.artistStudioAlbums(artist.mbid);
   // Only albums where this artist is the main artist – not collaborations credited to someone else first
   const own = total > MAX_MATCHES ? [] : albums.filter((a) => a.artist?.mbid === artist.mbid);
-  const top = Math.max(0, ...own.map((a) => a.releases));
-  albumStore.artists[artist.mbid] = {
-    at: Date.now(),
-    albums: own
-      .filter((a) => top && a.releases >= top * MIN_SHARE)
-      .sort((a, b) => b.releases - a.releases)
-      .slice(0, PER_ARTIST),
-  };
+  albumStore.artists[artist.mbid] = { at: Date.now(), all: true, albums: own.sort((a, b) => b.releases - a.releases) };
+}
+
+/** The artist's best-known studio albums: the ones with the most editions, measured against the top one. */
+function bestKnown(albums) {
+  const top = albums[0]?.releases || 0;
+  return albums.filter((a) => top && a.releases >= top * MIN_SHARE).slice(0, PER_ARTIST);
 }
 
 // One background job looks up albums: first artists someone is waiting for (urgent: the artists
@@ -278,15 +283,15 @@ async function runArtists() {
   try {
     const idx = await emby.getIndex().catch(() => null);
     const rest = collectionArtists(idx).filter((a) => albumStore.stale(a.mbid));
-    if (rest.length || job.urgent.size) console.log(`[discover] Looking up the best-known albums for ${rest.length + job.urgent.size} artist(s)`);
+    if (rest.length || job.urgent.size) console.log(`[discover] Looking up the studio albums for ${rest.length + job.urgent.size} artist(s)`);
     for (let a; (a = takeUrgent() || rest.shift());) {
       if (!albumStore.stale(a.mbid)) continue;
       await lookUpAlbums(a); // MusicBrainz' rate limit paces this
       if (++done % 10 === 0) albumStore.save();
     }
-    if (done) console.log(`[discover] Best-known albums: ${done} artist(s) done`);
+    if (done) console.log(`[discover] Studio albums: ${done} artist(s) done`);
   } catch (e) {
-    console.error(`[discover] Best-known albums: stopped after ${done} artist(s): ${e.message}`);
+    console.error(`[discover] Studio albums: stopped after ${done} artist(s): ${e.message}`);
   } finally {
     if (done) albumStore.save();
     job.running = false;
@@ -548,8 +553,8 @@ export async function popularNow() {
 export function missingFromCollection(idx, annotate, limit) {
   const out = [];
   collectionArtists(idx).forEach((artist, rank) => {
-    const albums = albumStore.artists[artist.mbid]?.albums;
-    if (!albums?.length) return;
+    const albums = bestKnown(albumStore.artists[artist.mbid]?.albums || []);
+    if (!albums.length) return;
     const list = annotate(albums.map((a) => ({ ...a, artist: { mbid: artist.mbid, name: artist.name } })));
     const pick = list.find((a) => !a.status);
     if (pick) out.push({ ...pick, rank });
