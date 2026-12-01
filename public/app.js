@@ -86,7 +86,7 @@ function shell(active, content) {
     ['search', '#/search', 'Search', ICON.search],
     ['requests', '#/requests', 'Requests', ICON.list],
     ...(me.emailEnabled ? [['notifications', '#/notifications', 'Notifications', ICON.bell]] : []),
-    ...(me.isAdmin ? [['settings', '#/settings', 'Settings', ICON.gear]] : []),
+    ['settings', '#/settings', 'Settings', ICON.gear],
   ];
   return `
   <div class="shell">
@@ -99,7 +99,6 @@ function shell(active, content) {
       <div class="userbox">
         <div class="avatar">${esc(me.name[0]?.toUpperCase())}</div>
         <div><div class="name">${esc(me.name)}</div><div class="role">${me.isAdmin ? 'Administrator' : 'User'}</div></div>
-        <button class="icon-btn" id="logout" title="Sign out">${ICON.logout}</button>
       </div>
     </aside>
     <div class="main">
@@ -135,12 +134,6 @@ function currentType() {
 }
 
 function bindShell() {
-  document.getElementById('logout').onclick = async () => {
-    await api('/auth/logout', { method: 'POST' }).catch(() => {});
-    me = null;
-    publicStatus = null;
-    location.hash = '#/login';
-  };
   document.getElementById('topsearch').onsubmit = (e) => {
     e.preventDefault();
     const q = e.target.q.value.trim();
@@ -761,8 +754,24 @@ function bindSettingsForm(s, { onSaved } = {}) {
 }
 
 async function renderSettings() {
-  $app.innerHTML = shell('settings', `<h1>Settings</h1><div class="muted" style="margin-bottom:20px">Connections to Emby, Lidarr and the mail server. Changes take effect immediately.</div><div id="st">${spinner}</div>`);
+  $app.innerHTML = shell('settings', `<h1>Settings</h1>
+    <div class="settings" style="margin:14px 0 28px">
+      <div class="panel account">
+        <div class="avatar">${esc(me.name[0]?.toUpperCase())}</div>
+        <div><div class="name">${esc(me.name)}</div><div class="muted small">${me.isAdmin ? 'Administrator' : 'User'}</div></div>
+        <button class="btn sm" id="logout">${ICON.logout} Sign out</button>
+      </div>
+    </div>
+    ${me.isAdmin ? `<div class="muted" style="margin-bottom:20px">Connections to Emby, Lidarr and the mail server. Changes take effect immediately.</div><div id="st">${spinner}</div>` : ''}`);
   bindShell();
+  document.getElementById('logout').onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    await api('/auth/logout', { method: 'POST' }).catch(() => {});
+    me = null;
+    publicStatus = null;
+    location.hash = '#/login';
+  };
+  if (!me.isAdmin) return;
   // Library panel – refreshes itself every few seconds while the release group lookup is running
   let libTimer = null;
   const renderLib = (lib) => {
@@ -894,7 +903,7 @@ async function router() {
   if (path === '/' || path === '') return renderHome();
   if (path === '/search') return renderSearch();
   if (path === '/requests') return renderRequests();
-  if (path === '/settings' && me.isAdmin) return renderSettings();
+  if (path === '/settings') return renderSettings();
   if (path === '/notifications') return renderNotifications();
   const m = path.match(/^\/artist\/([0-9a-f-]{36})$/i);
   if (m) return renderArtist(m[1]);
