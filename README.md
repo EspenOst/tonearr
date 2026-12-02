@@ -3,7 +3,7 @@
 A simple, Seerr-like request site for music.
 
 - **Sign in with your Emby account.** Emby administrators are administrators here too.
-- **Discover** suggests what to request: new and upcoming albums by artists you already have, their best-known albums you're missing, what's popular right now, and what other users have requested. Anything already on the server is left out.
+- **Discover** suggests what to request: new and upcoming albums by artists you already have, their best-known albums you're missing, soundtracks to films you have watched, what's popular right now, and what other users have requested. Anything already on the server is left out.
 - **Search MusicBrainz** for artists, albums, songs and soundtracks. The *Soundtracks* tab finds a film's music by its title.
 - **Artist page** with albums, EPs, singles and other releases, newest first, with the rating from MusicBrainz users (shown from 3 votes). Pick what you want, click "Request", and optionally tick "Follow new releases".
 - **Lidarr** adds the artist without monitoring anything, then monitors and searches only for the albums you picked.
@@ -128,6 +128,7 @@ The start page has rows of suggestions:
 - **Coming soon:** albums and EPs with a release date in the next 90 days. Requesting one monitors it in Lidarr, which grabs it once it is out.
 - **More from artists you play:** studio albums you don't have by the artists you have played in Emby the last six months, the most recently played artists first. All their studio albums count, not just the best-known ones.
 - **You might like:** artists similar to the ones you have played the last six months that aren't on the server, in Lidarr or requested yet. Click one to see their albums.
+- **Music from films you have watched:** soundtracks and scores to the films you have watched in Emby, the most recently watched first.
 - **Missing from the collection:** for each artist on the server, their best-known studio album that you don't have, classics first.
 - **Popular now:** the most played albums on ListenBrainz this month, one per artist.
 - **Requested by others:** the latest albums other users have requested (without their names).
@@ -138,6 +139,8 @@ New and upcoming releases come from ListenBrainz' public list of fresh releases 
 *Missing from the collection* uses MusicBrainz: an album with many editions and reissues is usually a well-known one. Tonearr looks up the official studio albums of up to 300 artists – the ones requested here first, then the artists with the most albums in Emby – in the background at low priority, so searches always go first. With MusicBrainz' limit of one request per second, a large library takes a few minutes the first time. The answers are cached in `/data/artist-albums.json` and refreshed every 30 days; new artists are picked up within half an hour. Artists with more than 100 studio albums (classical composers, for example) are skipped, since there is no reliable way to rank them.
 
 The two personal rows are different for each user. Tonearr reads what the user has played and marked as favourite in Emby; only artists with a MusicBrainz ID count. *More from artists you play* uses the 60 artists played most recently. Some Emby clients only mark tracks as played, without a date or play count; then Tonearr goes by the order Emby keeps them in, and can't leave out what was played more than six months ago. *You might like* uses the 25 top artists by play count (favourite artists, albums and tracks add to the score). Albums come from MusicBrainz and are looked up before the rest of the collection. Similar artists for the 10 top artists come from ListenBrainz (cached in `/data/similar-artists.json` for 30 days), with pictures from Lidarr (cached in `/data/artist-images.json`). Only the artist IDs are sent – never user names or play counts. A user who hasn't played anything in Emby doesn't get these rows. The first time, the suggestions take a few minutes to look up; until then the rows say so. *You might like* is switched off together with the other ListenBrainz rows.
+
+*Music from films you have watched* is different for each user too. Tonearr reads the 40 films the user has watched most recently in Emby and looks up the soundtracks MusicBrainz links to each film's IMDb page, so films need an IMDb ID in Emby (Emby usually fetches it when it identifies a film). Up to two soundtracks per film are shown, the one with the most editions first. Only the IMDb IDs are sent to MusicBrainz, 50 films per request, never user names. The answers are cached in `/data/film-soundtracks.json` for 30 days. This row doesn't use ListenBrainz.
 
 An album is only shown once, on the first row that has it.
 

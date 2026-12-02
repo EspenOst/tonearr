@@ -234,8 +234,9 @@ route('GET', '/api/discover', async (req, res, { session }) => {
   }
   if (personal.status === 'rejected') shelves.push({ id: 'yours', items: [], error: personal.reason.message });
   else if (personal.value) {
-    shelves.push({ id: 'yours', ...personal.value.yours });
+    if (personal.value.yours) shelves.push({ id: 'yours', ...personal.value.yours });
     if (personal.value.similar) shelves.push({ id: 'similar', ...personal.value.similar });
+    if (personal.value.films) shelves.push({ id: 'films', ...personal.value.films });
   }
   shelves.push({ id: 'missing', items: discover.missingFromCollection(idx, mark, SHELF_SIZE * 2) });
   if (popular.status === 'rejected') shelves.push({ id: 'popular', items: [], error: popular.reason.message });

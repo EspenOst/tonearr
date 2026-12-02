@@ -258,9 +258,9 @@ export async function artistStudioAlbums(mbid) {
 }
 
 /**
- * Looks up many release groups (type, date, main artist) with one search request per 50 IDs.
- * Runs at low priority. Returns Map<releaseGroupId, release group>; unknown IDs and
- * Various Artists releases are left out.
+ * Looks up many release groups (type, date, main artist, number of editions in `releases`) with one
+ * search request per 50 IDs. Runs at low priority. Returns Map<releaseGroupId, release group>; unknown
+ * IDs and Various Artists releases other than soundtracks are left out.
  */
 export async function lookupReleaseGroups(ids) {
   ids = [...new Set(ids.map((id) => String(id).toLowerCase()))].filter((id) => UUID.test(id));
@@ -270,7 +270,7 @@ export async function lookupReleaseGroups(ids) {
     const query = batch.map((id) => 'rgid:' + id).join(' OR ');
     const data = await mb(`release-group?query=${encodeURIComponent(query)}&limit=100`, { priority: 'low' });
     for (const rg of data?.['release-groups'] || []) {
-      if (batch.includes(rg.id) && !hasBlockedArtist(rg['artist-credit'])) out.set(rg.id, mapReleaseGroup(rg));
+      if (batch.includes(rg.id) && requestable(rg)) out.set(rg.id, { ...mapReleaseGroup(rg), releases: rg.count || 0 });
     }
   }
   return out;
@@ -287,6 +287,36 @@ export async function releaseGroupsForReleases(ids) {
   const out = new Map();
   for (const r of data?.releases || []) {
     if (r.id && r['release-group']?.id) out.set(r.id.toLowerCase(), r['release-group'].id.toLowerCase());
+  }
+  return out;
+}
+
+/**
+ * The albums and EPs MusicBrainz links to films' IMDb pages – their soundtracks and scores – with the
+ * best-known (most editions) first. One request per 50 films, plus the release group lookup; runs at
+ * low priority. Returns Map<imdbId, [release group]>, with an empty list for films without any.
+ */
+export async function soundtracksForFilms(imdbIds) {
+  imdbIds = [...new Set(imdbIds)].filter((id) => /^tt\d+$/.test(id));
+  const imdbUrl = (id) => `https://www.imdb.com/title/${id}/`;
+  const linked = new Map(imdbIds.map((id) => [id, []]));
+  for (let i = 0; i < imdbIds.length; i += 50) {
+    const batch = imdbIds.slice(i, i + 50);
+    const query = batch.map((id) => 'resource=' + encodeURIComponent(imdbUrl(id))).join('&');
+    const data = await mb(`url?${query}&inc=release-group-rels`, { priority: 'low', useCache: false });
+    // One URL comes back on its own, several in a list; URLs MusicBrainz doesn't know are left out
+    for (const u of data?.urls || (data?.resource ? [data] : [])) {
+      const id = String(u.resource || '').match(/\/title\/(tt\d+)/)?.[1];
+      if (!linked.has(id)) continue;
+      for (const rel of u.relations || []) if (rel.release_group?.id) linked.get(id).push(rel.release_group.id);
+    }
+  }
+  const info = await lookupReleaseGroups([...linked.values()].flat());
+  const out = new Map();
+  for (const [id, rgids] of linked) {
+    out.set(id, rgids.map((rg) => info.get(rg))
+      .filter((rg) => rg && (rg.primaryType === 'Album' || rg.primaryType === 'EP'))
+      .sort((a, b) => b.releases - a.releases));
   }
   return out;
 }

@@ -239,3 +239,22 @@ export async function listening(userId, idx) {
   }
   return out;
 }
+
+// ---------- Watched films ----------
+const MAX_FILMS = 40;
+
+/**
+ * The films an Emby user has watched, most recently first: [{ imdb, title, year }]. Only the
+ * IMDb ID is used to find the soundtrack, so films without one are left out.
+ */
+export async function watchedFilms(userId) {
+  const data = await embyFetch(`/Users/${encodeURIComponent(userId)}/Items?Recursive=true&IncludeItemTypes=Movie&Filters=IsPlayed&SortBy=DatePlayed&SortOrder=Descending&Limit=${MAX_FILMS}&Fields=ProviderIds,ProductionYear&EnableImages=false&EnableUserData=true`);
+  const out = [];
+  for (const m of data?.Items || []) {
+    const ids = m.ProviderIds || {};
+    const key = Object.keys(ids).find((k) => k.toLowerCase() === 'imdb');
+    const imdb = String(ids[key] || '').trim().toLowerCase();
+    if (/^tt\d+$/.test(imdb)) out.push({ imdb, title: m.Name || '', year: m.ProductionYear || null });
+  }
+  return out;
+}

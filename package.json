@@ -1,6 +1,6 @@
 {
   "name": "tonearr",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "Seerr-like request site for music: Emby sign-in, MusicBrainz search, Lidarr downloads",
   "type": "module",
   "main": "src/server.js",

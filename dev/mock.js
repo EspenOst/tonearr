@@ -39,8 +39,18 @@ const listening = {
       track(embyArtists[2], 'Black Dog', 1, daysAgo(1)), // played last, but least
     ],
     favourites: [{ ...embyArtists[1], Type: 'MusicArtist' }],
+    // Films watched, for "Music from films you have watched" (the last one has no IMDb ID)
+    films: [
+      film('Interstellar', 2014, 'tt0816692', daysAgo(3)),
+      film('Pulp Fiction', 1994, 'tt0110912', daysAgo(20)),
+      film('Guardians of the Galaxy', 2014, 'tt2015381', daysAgo(60)),
+      film('Home Video', 2020, null, daysAgo(5)),
+    ],
   },
 };
+function film(name, year, imdb, lastPlayed) {
+  return { Id: 'm-' + name, Name: name, Type: 'Movie', ProductionYear: year, ProviderIds: imdb ? { Imdb: imdb, Tmdb: '1' } : {}, UserData: { PlayCount: 1, LastPlayedDate: lastPlayed, Played: true } };
+}
 
 // Lidarr state
 const artists = [];
@@ -69,7 +79,8 @@ http.createServer(async (req, res) => {
   if (userItems) {
     const l = listening[decodeURIComponent(userItems[1])] || { played: [], favourites: [] };
     const filters = u.searchParams.get('Filters') || '';
-    let items = filters.includes('IsFavorite') ? l.favourites : filters.includes('IsPlayed') ? l.played : [];
+    const movies = u.searchParams.get('IncludeItemTypes') === 'Movie';
+    let items = filters.includes('IsFavorite') ? (movies ? [] : l.favourites) : filters.includes('IsPlayed') ? (movies ? l.films || [] : l.played) : [];
     if (u.searchParams.get('SortBy') === 'DatePlayed') {
       items = [...items].sort((a, b) => b.UserData.LastPlayedDate.localeCompare(a.UserData.LastPlayedDate));
     }

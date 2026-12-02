@@ -9,6 +9,8 @@
 //    months (most recently played first, best-known albums first), and similar artists that
 //    aren't on the server (ListenBrainz' similar artists, cached in data/similar-artists.json, with
 //    pictures from Lidarr). Play counts never leave the server – only artist IDs are looked up.
+//  - For each user: soundtracks to the films they have watched in Emby, found through the IMDb links
+//    on MusicBrainz (cached in data/film-soundtracks.json). Only IMDb IDs are looked up.
 // Release types come from MusicBrainz (ListenBrainz only gives the primary type, or none at all).
 // ListenBrainz' per-artist popularity would be better, but it needs an auth token.
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -348,6 +350,41 @@ function needSimilar(artists) {
   });
 }
 
+// ---------- Soundtracks to watched films ----------
+// films: imdb id -> { at, soundtracks: [release group + releases] }, best-known first. The store is
+// keyed by film, not artist, but works the same way.
+const filmStore = artistStore('film-soundtracks.json', 30 * 864e5);
+let filmJob = null;
+
+/** Looks up the soundtracks of films not looked up lately, in the background. */
+function needSoundtracks(films) {
+  const todo = films.filter((f) => filmStore.stale(f.imdb));
+  if (!todo.length || filmJob) return;
+  filmJob = (async () => {
+    const found = await mb.soundtracksForFilms(todo.map((f) => f.imdb));
+    for (const [imdb, soundtracks] of found) filmStore.artists[imdb] = { at: Date.now(), soundtracks };
+    filmStore.save();
+    console.log(`[discover] Film soundtracks: ${found.size} film(s) done`);
+    return true;
+  })().catch((e) => {
+    console.error(`[discover] Film soundtracks: ${e.message}`);
+    return false;
+  }).then((ok) => {
+    // After a failure, wait before trying again
+    setTimeout(() => { filmJob = null; }, ok ? 0 : RETRY_AFTER);
+  });
+}
+
+/** Soundtracks to the user's films, most recently watched first: one per film, then a second round. */
+function filmSoundtracks(films, annotate, limit) {
+  const lists = films.map((f) => annotate((filmStore.artists[f.imdb]?.soundtracks || []).map((a) => ({ ...a }))).filter((a) => !a.status));
+  const out = [];
+  for (let round = 0; round < 2; round++) {
+    for (const list of lists) if (list[round] && out.length < limit) out.push(list[round]);
+  }
+  return out;
+}
+
 // ---------- Artist pictures ----------
 // From Lidarr's metadata (fanart.tv / TheAudioDB), like on the artist page. Without Lidarr the
 // cards get a coloured placeholder.
@@ -399,7 +436,14 @@ function score(a) {
 
 async function buildProfile(userId) {
   const idx = await emby.getIndex();
-  const listening = await emby.listening(userId, idx);
+  const [listening, films] = await Promise.all([
+    emby.listening(userId, idx),
+    // Without films the music rows still work
+    emby.watchedFilms(userId).catch((e) => {
+      console.error(`[discover] Could not read the films the user has watched in Emby: ${e.message}`);
+      return [];
+    }),
+  ]);
   const all = [...listening.values()]
     .filter((a) => !mb.isBlockedArtist(a.mbid, a.name))
     .map((a) => ({ mbid: a.mbid, name: a.name, score: score(a), recency: a.recency }));
@@ -407,6 +451,7 @@ async function buildProfile(userId) {
     at: Date.now(),
     artists: [...all].sort((a, b) => b.score - a.score).slice(0, TOP_ARTISTS),
     recent: [...all].sort((a, b) => a.recency - b.recency).slice(0, RECENT_ARTISTS),
+    films,
   };
 }
 
@@ -417,7 +462,7 @@ async function profileFor(userId) {
   const loading = buildProfile(userId)
     .catch((e) => {
       console.error(`[discover] Could not read what the user plays in Emby: ${e.message}`);
-      return { at: Date.now() - PROFILE_TTL + RETRY_AFTER, artists: [], recent: [] };
+      return { at: Date.now() - PROFILE_TTL + RETRY_AFTER, artists: [], recent: [], films: [] };
     })
     .then((np) => { profiles.set(userId, np); return np; });
   profiles.set(userId, { ...p, loading });
@@ -479,17 +524,24 @@ function pickAlbums(artists, annotate, limit, rounds = 1) {
 }
 
 /**
- * The user's two shelves: missing albums by the artists they play most, and similar artists not
- * on the server (kind: 'artist'). Null when the user hasn't played anything yet.
+ * The user's shelves: missing albums by the artists they play most (yours), similar artists not
+ * on the server (similar, kind: 'artist') and soundtracks to the films they have watched (films).
+ * Each is left out when the user hasn't played or watched anything; null when there are none.
  * `pending` means suggestions are still being looked up.
  */
 export async function personalShelves(userId, idx, annotate, limit) {
   const profile = await profileFor(userId);
-  if (!profile.artists.length) return null;
+  const shelves = {};
+  if (profile.films?.length) {
+    needSoundtracks(profile.films);
+    const items = filmSoundtracks(profile.films, annotate, limit);
+    shelves.films = { items, pending: !items.length && profile.films.some((f) => filmStore.stale(f.imdb)) };
+  }
+  if (!profile.artists.length) return Object.keys(shelves).length ? shelves : null;
   // Missing albums by the most recently played artists first, one per artist per round
   needAlbums(profile.recent);
   const yours = pickAlbums(profile.recent, annotate, limit, 2);
-  const shelves = { yours: { items: yours, pending: !yours.length && profile.recent.some((a) => albumStore.stale(a.mbid)) } };
+  shelves.yours = { items: yours, pending: !yours.length && profile.recent.some((a) => albumStore.stale(a.mbid)) };
   if (config.listenbrainzEnabled) {
     const sources = profile.artists.slice(0, SIMILAR_FROM);
     needSimilar(sources);
