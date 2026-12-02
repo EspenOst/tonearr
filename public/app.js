@@ -46,6 +46,10 @@ const badge = (status, progress) =>
 const TYPE_LABEL = { Album: 'Album', EP: 'EP', Single: 'Single', Compilation: 'Compilation', Live: 'Live', Soundtrack: 'Soundtrack', Remix: 'Remix', 'DJ-mix': 'DJ mix', 'Mixtape/Street': 'Mixtape', Demo: 'Demo', Other: 'Other' };
 const typeLabel = (t) => TYPE_LABEL[t] || t || '';
 
+// Soundtracks credited to Various Artists can be requested, but the artist has no page of its own
+const VARIOUS_ARTISTS = '89ad4ac3-39f7-470e-963a-56509c546377';
+const artistHref = (mbid) => (mbid && mbid !== VARIOUS_ARTISTS ? `#/artist/${esc(mbid)}` : '');
+
 function hue(str) { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
 function placeholder(name, cls = '') {
   const h = hue(name);
@@ -103,7 +107,7 @@ function shell(active, content) {
     </aside>
     <div class="main">
       <div class="topbar">
-        <form class="searchbox" id="topsearch">${ICON.search}<input name="q" placeholder="Search for an artist, album or song…" autocomplete="off" value="${esc(currentQuery())}"></form>
+        <form class="searchbox" id="topsearch">${ICON.search}<input name="q" placeholder="Search for an artist, album, song or film…" autocomplete="off" value="${esc(currentQuery())}"></form>
       </div>
       ${setupNotice(active)}
       <div class="page" id="page">${content}</div>
@@ -231,11 +235,11 @@ async function renderHome() {
   const hasShelves = !!$shelves.children.length;
   document.getElementById('recent').innerHTML = items.length
     ? `<h2>My recent requests</h2><div class="shelf">${items.map((i) => `
-        <a class="card" href="#/artist/${esc(i.artistMbid)}">
+        <${artistHref(i.artistMbid) ? `a href="${artistHref(i.artistMbid)}"` : 'div'} class="card">
           ${cover(i.mbid, i.title)}
           <div class="badge-slot">${badge(i.status, i.progress)}</div>
           <div class="body"><div class="title">${esc(i.title)}</div><div class="sub">${esc(i.artistName)}${i.year ? ' · ' + i.year : ''}</div></div>
-        </a>`).join('')}</div>`
+        </${artistHref(i.artistMbid) ? 'a' : 'div'}>`).join('')}</div>`
     : mine.status === 'rejected' ? empty(mine.reason.message)
     : hasShelves ? '' : empty('No requests yet. Search for an artist to get started!');
 }
@@ -264,7 +268,7 @@ async function renderSearch() {
   const tab = (t, label) => `<a href="#/search?q=${encodeURIComponent(q)}&type=${t}" class="${type === t ? 'active' : ''}">${label}</a>`;
   $app.innerHTML = shell('search', `
     <h1>${q ? `Results for “${esc(q)}”` : 'Search'}</h1>
-    <div class="tabs">${tab('artist', 'Artists')}${tab('album', 'Albums')}${tab('song', 'Songs')}</div>
+    <div class="tabs">${tab('artist', 'Artists')}${tab('album', 'Albums')}${tab('soundtrack', 'Soundtracks')}${tab('song', 'Songs')}</div>
     <div id="results">${q ? spinner : empty('Type a search in the box above.')}</div>`);
   bindShell();
   if (!q) { document.querySelector('#topsearch input').focus(); return; }
@@ -281,7 +285,7 @@ async function renderSearch() {
           <div class="sub">${esc([a.disambiguation, a.country, a.begin && (a.begin + (a.end ? '–' + a.end : ''))].filter(Boolean).join(' · ') || a.type || '&nbsp;')}</div>
           ${a.inLibrary ? '<span class="badge lib">On the server</span>' : ''}
         </a>`).join('')}</div>`;
-    } else if (type === 'album') {
+    } else if (type === 'album' || type === 'soundtrack') {
       $r.innerHTML = `<div class="grid">${results.map((a) => albumCard(a, { showArtist: true })).join('')}</div>`;
       bindAlbumButtons($r, results);
     } else {
@@ -290,7 +294,7 @@ async function renderSearch() {
           ${s.album ? cover(s.album.mbid, s.album.title, 'thumb') : placeholder(s.title, 'thumb')}
           <div class="info">
             <div class="title">${esc(s.title)} <span class="muted small">${fmtLen(s.length)}</span></div>
-            <div class="sub">${s.artist ? `<a href="#/artist/${esc(s.artist.mbid)}">${esc(s.artistCredit)}</a>` : esc(s.artistCredit)}
+            <div class="sub">${artistHref(s.artist?.mbid) ? `<a href="${artistHref(s.artist.mbid)}">${esc(s.artistCredit)}</a>` : esc(s.artistCredit)}
               ${s.album ? ` · from the ${esc(typeLabel(s.album.type)).toLowerCase()} <b>${esc(s.album.title)}</b>${s.album.year ? ' (' + s.album.year + ')' : ''}` : ''}</div>
           </div>
           <div class="right">
@@ -326,7 +330,7 @@ function albumCard(a, { showArtist = false, showDate = false, linkArtist = false
   const when = showDate && a.date ? fmtDay(a.date) : a.year;
   // With a date there is little room on small cards – "Album" is the default, so only other types are named
   const type = showDate && a.date && a.type === 'Album' ? '' : typeLabel(a.type);
-  const link = linkArtist && a.artist ? `#/artist/${esc(a.artist.mbid)}` : '';
+  const link = linkArtist ? artistHref(a.artist?.mbid) : '';
   const artistName = esc(a.artistCredit || a.artist?.name || '');
   return `
     <div class="card${link ? ' linked' : ''}" data-mbid="${esc(a.mbid)}">
@@ -335,7 +339,7 @@ function albumCard(a, { showArtist = false, showDate = false, linkArtist = false
       <div class="body">
         <div class="title" title="${esc(a.title)}">${link ? `<a class="stretched" href="${link}">${esc(a.title)}</a>` : esc(a.title)}</div>
         <div class="sub">${[
-          showArtist && a.artist ? (link ? artistName : `<a href="#/artist/${esc(a.artist.mbid)}">${artistName}</a>`) : '',
+          showArtist && a.artist ? (link || !artistHref(a.artist.mbid) ? artistName : `<a href="${artistHref(a.artist.mbid)}">${artistName}</a>`) : '',
           esc(type),
           esc(when || ''),
         ].filter(Boolean).join(' · ')}</div>
@@ -503,9 +507,9 @@ async function loadRequests(silent = false) {
       <div class="req-head">
         ${first ? cover(first.mbid, r.artistName, 'thumb') : placeholder(r.artistName, 'thumb')}
         <div class="info">
-          <div class="title"><a href="#/artist/${esc(r.artistMbid)}">${esc(r.artistName)}</a> ${badge(r.status)}</div>
+          <div class="title">${artistHref(r.artistMbid) ? `<a href="${artistHref(r.artistMbid)}">${esc(r.artistName)}</a>` : esc(r.artistName)} ${badge(r.status)}</div>
           <div class="muted small">${r.items.length} ${r.items.length === 1 ? 'release' : 'releases'} · ${esc(r.userName)} · ${fmtDate(r.createdAt)}${r.monitorNew && !(me.isAdmin && r.status === 'pending') ? ' · following new releases' : ''}</div>
-          ${me.isAdmin && r.status === 'pending' ? `<label class="toggle small" title="Lidarr monitors the artist and grabs new albums when they come out"><input type="checkbox" data-follow="${r.id}" ${r.monitorNew ? 'checked' : ''}> Follow new releases</label>` : ''}
+          ${me.isAdmin && r.status === 'pending' && r.artistMbid !== VARIOUS_ARTISTS ? `<label class="toggle small" title="Lidarr monitors the artist and grabs new albums when they come out"><input type="checkbox" data-follow="${r.id}" ${r.monitorNew ? 'checked' : ''}> Follow new releases</label>` : ''}
         </div>
         <div class="btns">
           ${me.isAdmin && r.status === 'pending' ? `<button class="btn sm green" data-act="approve" data-id="${r.id}">Approve</button><button class="btn sm red" data-act="decline" data-id="${r.id}">Decline</button>` : ''}
@@ -589,6 +593,8 @@ function settingsFormHtml(s) {
         <div class="field"><label for="lidarrQualityProfileId">Quality profile</label><select id="lidarrQualityProfileId" name="lidarrQualityProfileId"></select></div>
         <div class="field"><label for="lidarrMetadataProfileId">Metadata profile</label><select id="lidarrMetadataProfileId" name="lidarrMetadataProfileId"></select>
           <div class="hint">Must include EP and Single for users to be able to request those.</div></div>
+        <div class="field"><label for="lidarrSoundtrackMetadataProfileId">Metadata profile for soundtracks</label><select id="lidarrSoundtrackMetadataProfileId" name="lidarrSoundtrackMetadataProfileId"></select>
+          <div class="hint">Used for Various Artists, which only gets the soundtracks users request.</div></div>
       </div>
     </div>
 
@@ -658,18 +664,19 @@ function bindSettingsForm(s, { onSaved } = {}) {
   const setDot = (which, ok) => { const d = document.getElementById('dot-' + which); d.className = 'dot ' + (ok === true ? 'ok' : ok === false ? 'bad' : ''); };
   const setRes = (which, html, ok) => { const r = document.getElementById('res-' + which); r.innerHTML = html; r.className = 'small ' + (ok ? 'ok-text' : 'err-text'); };
 
-  const fillSelect = (name, options, current, fmt) => {
+  const fillSelect = (name, options, current, fmt, none = 'First available') => {
     const sel = form.elements[name];
-    sel.innerHTML = `<option value="">First available</option>` + options.map((o) => {
+    sel.innerHTML = `<option value="">${esc(none)}</option>` + options.map((o) => {
       const v = typeof o === 'object' ? o.id : o;
       return `<option value="${esc(v)}" ${String(v) === String(current ?? '') ? 'selected' : ''}>${esc(fmt(o))}</option>`;
     }).join('');
   };
   const lidarrOpts = (data) => {
-    const cur = { root: form.elements.lidarrRootFolder.value || s.lidarrRootFolder, q: form.elements.lidarrQualityProfileId.value || s.lidarrQualityProfileId, m: form.elements.lidarrMetadataProfileId.value || s.lidarrMetadataProfileId };
+    const cur = { root: form.elements.lidarrRootFolder.value || s.lidarrRootFolder, q: form.elements.lidarrQualityProfileId.value || s.lidarrQualityProfileId, m: form.elements.lidarrMetadataProfileId.value || s.lidarrMetadataProfileId, sm: form.elements.lidarrSoundtrackMetadataProfileId.value || s.lidarrSoundtrackMetadataProfileId };
     fillSelect('lidarrRootFolder', data?.roots || [], cur.root, (r) => r);
     fillSelect('lidarrQualityProfileId', data?.qualityProfiles || [], cur.q, (p) => p.name);
     fillSelect('lidarrMetadataProfileId', data?.metadataProfiles || [], cur.m, (p) => p.name);
+    fillSelect('lidarrSoundtrackMetadataProfileId', data?.metadataProfiles || [], cur.sm, (p) => p.name, 'Same as above');
     document.getElementById('lidarr-opts').classList.toggle('disabled-block', !data);
   };
   lidarrOpts(null);
@@ -736,6 +743,7 @@ function bindSettingsForm(s, { onSaved } = {}) {
       lidarrRootFolder: form.elements.lidarrRootFolder.value,
       lidarrQualityProfileId: form.elements.lidarrQualityProfileId.value,
       lidarrMetadataProfileId: form.elements.lidarrMetadataProfileId.value,
+      lidarrSoundtrackMetadataProfileId: form.elements.lidarrSoundtrackMetadataProfileId.value,
       autoApprove: form.elements.autoApprove.checked,
       listenbrainzEnabled: form.elements.listenbrainzEnabled.checked,
       appName: val('appName'), mbUserAgent: val('mbUserAgent'),

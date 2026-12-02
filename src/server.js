@@ -164,8 +164,8 @@ route('GET', '/api/search', async (req, res, { query }) => {
     for (const a of results) a.inLibrary = !!emby.findArtist(idx, { mbid: a.mbid });
     return send(res, 200, { results });
   }
-  if (type === 'album') {
-    const results = annotate(await mb.searchAlbums(q), idx, reqMap);
+  if (type === 'album' || type === 'soundtrack') {
+    const results = annotate(await (type === 'album' ? mb.searchAlbums(q) : mb.searchSoundtracks(q)), idx, reqMap);
     return send(res, 200, { results });
   }
   if (type === 'song') {
@@ -292,9 +292,16 @@ route('POST', '/api/requests', async (req, res, { session }) => {
   const body = await readJson(req);
   const { artistMbid, artistName } = body;
   if (!UUID.test(artistMbid || '')) throw new HttpError(400, 'Invalid artist');
-  if (mb.isBlockedArtist(artistMbid, artistName)) throw new HttpError(400, VARIOUS_ARTISTS_MSG);
-  const albums = (Array.isArray(body.albums) ? body.albums : []).slice(0, 300).filter((a) => UUID.test(a?.mbid || ''));
+  // Various Artists only for soundtracks – checked against MusicBrainz, not what the browser says
+  const various = artistMbid === mb.VARIOUS_ARTISTS;
+  if (!various && mb.isBlockedArtist(artistMbid, artistName)) throw new HttpError(400, VARIOUS_ARTISTS_MSG);
+  const albums = (Array.isArray(body.albums) ? body.albums : []).slice(0, various ? 20 : 300).filter((a) => UUID.test(a?.mbid || ''));
   if (!albums.length) throw new HttpError(400, 'Select at least one album');
+  if (various) {
+    for (const a of albums) {
+      if (!mb.isRequestableVarious(await mb.getReleaseGroup(a.mbid))) throw new HttpError(400, "Only soundtracks can be requested from Various Artists – search for the artist instead");
+    }
+  }
 
   // Skip albums that are already on the server or already requested
   const idx = await libraryIndex();
@@ -312,7 +319,7 @@ route('POST', '/api/requests', async (req, res, { session }) => {
     userName: session.userName,
     artistMbid,
     artistName: String(artistName || '').slice(0, 300),
-    monitorNew: !!body.monitorNew,
+    monitorNew: !various && !!body.monitorNew, // following Various Artists would mean every compilation there is
     status: approved ? 'processing' : 'pending',
     items: fresh.map((a) => ({
       mbid: a.mbid,
@@ -340,7 +347,7 @@ route('PATCH', '/api/requests/:id', async (req, res, { params, session }) => {
   if (!r) throw new HttpError(404, 'Not found');
   if (r.status !== 'pending') throw new HttpError(400, 'Only pending requests can be changed');
   const b = await readJson(req);
-  if ('monitorNew' in b) db.updateRequest(r, { monitorNew: !!b.monitorNew });
+  if ('monitorNew' in b) db.updateRequest(r, { monitorNew: r.artistMbid !== mb.VARIOUS_ARTISTS && !!b.monitorNew });
   console.log(`[request] #${r.id} ${session.userName}: follow new releases ${r.monitorNew ? 'on' : 'off'}`);
   send(res, 200, { request: r });
 }, { admin: true });

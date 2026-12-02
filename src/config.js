@@ -37,6 +37,8 @@ export const config = {
   lidarrRootFolder: env('LIDARR_ROOT_FOLDER'), // empty = first root folder in Lidarr
   lidarrQualityProfileId: Number(env('LIDARR_QUALITY_PROFILE_ID', '0')) || null,
   lidarrMetadataProfileId: Number(env('LIDARR_METADATA_PROFILE_ID', '0')) || null,
+  // For Various Artists, which only gets soundtracks (empty = the same profile as other artists)
+  lidarrSoundtrackMetadataProfileId: Number(env('LIDARR_SOUNDTRACK_METADATA_PROFILE_ID', '0')) || null,
 
   // Requests from regular users are approved automatically (admins' requests are always auto-approved)
   autoApprove: bool('AUTO_APPROVE', true),

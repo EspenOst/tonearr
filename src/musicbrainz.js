@@ -68,8 +68,8 @@ const credit = (ac = []) => ac.map((c) => c.name + (c.joinphrase || '')).join(''
 const mainArtist = (ac = []) => (ac[0]?.artist ? { mbid: ac[0].artist.id, name: ac[0].artist.name } : null);
 
 // "Various Artists" (compilations) can't be requested: Lidarr would add it as one huge artist,
-// so it is hidden from search and blocked everywhere. Besides MusicBrainz' official special artist,
-// there are many other entries named like it ("Various Artists Genève", "The Various Artists", ...),
+// so it is hidden from search and blocked everywhere – except its soundtracks (see isVariousSoundtrack).
+// Besides MusicBrainz' official special artist, there are many other entries named like it ("Various Artists Genève", "The Various Artists", ...),
 // so any name containing the phrase is blocked as well. "[unknown]" (unknown artist) is blocked the same way.
 export const VARIOUS_ARTISTS = '89ad4ac3-39f7-470e-963a-56509c546377';
 export const UNKNOWN_ARTIST = '125ec42a-7229-4250-afc5-e057484327fe';
@@ -80,13 +80,25 @@ export const isBlockedArtist = (mbid, name) =>
   /^\s*\[unknown\]\s*$/i.test(name || '');
 const hasBlockedArtist = (ac = []) => ac.some((c) => isBlockedArtist(c.artist?.id, c.artist?.name) || isBlockedArtist(null, c.name));
 
+// Film music credited to MusicBrainz' own Various Artists can be requested. Lidarr's metadata server
+// lists no albums for that artist, so adding it to Lidarr is harmless, and each soundtrack is then
+// added on its own. Only the official Various Artists counts, and only soundtracks.
+const isSoundtrackType = (secondary) => !!secondary?.includes('Soundtrack');
+const isVariousSoundtrack = (rg) =>
+  isSoundtrackType(rg['secondary-types']) &&
+  (rg['artist-credit'] || []).length === 1 &&
+  rg['artist-credit'][0].artist?.id === VARIOUS_ARTISTS;
+/** True for a mapped release group (see mapReleaseGroup) that is a Various Artists soundtrack. */
+export const isRequestableVarious = (rg) => !!rg && rg.artist?.mbid === VARIOUS_ARTISTS && isSoundtrackType(rg.secondaryTypes);
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // Lucene escaping for the search string
 const esc = (q) => q.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, '\\$1');
 
 export function typeLabel(primary, secondary = []) {
-  if (secondary?.length) return secondary[0]; // Compilation, Live, Soundtrack, Remix ...
+  if (isSoundtrackType(secondary)) return 'Soundtrack'; // also when it is a compilation, like most film soundtracks
+  if (secondary?.length) return secondary[0]; // Compilation, Live, Remix ...
   return primary || 'Other';
 }
 
@@ -123,12 +135,29 @@ function mapReleaseGroup(rg) {
 // Matches with equal score are sorted by number of releases – the original usually has the most
 const byScoreThenPopularity = (a, b) => (b.score || 0) - (a.score || 0) || b.popularity - a.popularity;
 
+const requestable = (rg) => !hasBlockedArtist(rg['artist-credit']) || isVariousSoundtrack(rg);
+const withScore = (rg) => ({ ...mapReleaseGroup(rg), score: rg.score, popularity: rg.count || rg.releases?.length || 0 });
+
 export async function searchAlbums(q) {
   const data = await mb(`release-group?query=${encodeURIComponent(esc(q))}&limit=40`);
   return (data?.['release-groups'] || [])
-    .filter((rg) => !hasBlockedArtist(rg['artist-credit']))
-    .map((rg) => ({ ...mapReleaseGroup(rg), score: rg.score, popularity: rg.count || rg.releases?.length || 0 }))
+    .filter(requestable)
+    .map(withScore)
     .sort(byScoreThenPopularity)
+    .slice(0, 25);
+}
+
+// Soundtracks only, for finding a film's music by its title. Many games and small films share titles
+// with big films, so the number of releases weighs more here: the well-known soundtrack has many editions.
+const soundtrackRank = (a) => (a.score || 0) + 15 * Math.log2(1 + a.popularity);
+
+export async function searchSoundtracks(q) {
+  const query = `(${esc(q)}) AND secondarytype:soundtrack`;
+  const data = await mb(`release-group?query=${encodeURIComponent(query)}&limit=60`);
+  return (data?.['release-groups'] || [])
+    .filter(requestable)
+    .map(withScore)
+    .sort((a, b) => soundtrackRank(b) - soundtrackRank(a))
     .slice(0, 25);
 }
 

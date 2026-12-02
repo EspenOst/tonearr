@@ -65,11 +65,14 @@ export async function getDefaults() {
   if (!root) throw new Error('No root folder found in Lidarr (check LIDARR_ROOT_FOLDER)');
   if (!qp) throw new Error('No quality profile found in Lidarr (check LIDARR_QUALITY_PROFILE_ID)');
   if (!mp) throw new Error('No metadata profile found in Lidarr (check LIDARR_METADATA_PROFILE_ID)');
+  // A soundtrack profile that has since been deleted in Lidarr falls back to the regular one
+  const smp = (config.lidarrSoundtrackMetadataProfileId && mps.find((m) => m.id === config.lidarrSoundtrackMetadataProfileId)) || mp;
   defaultsCache = {
     rootFolderPath: root.path,
     qualityProfileId: qp.id,
     metadataProfileId: mp.id,
-    labels: { root: root.path, quality: qp.name, metadata: mp.name },
+    soundtrackMetadataProfileId: smp.id,
+    labels: { root: root.path, quality: qp.name, metadata: mp.name, soundtrackMetadata: smp.name },
     options: {
       roots: roots.map((r) => r.path),
       qualityProfiles: qps.map((q) => ({ id: q.id, name: q.name })),
@@ -97,15 +100,18 @@ export async function lookupArtist(mbid) {
   return (list || []).find((a) => a.foreignArtistId === mbid) || list?.[0] || null;
 }
 
-/** Adds an artist to Lidarr without monitoring anything automatically (we pick albums ourselves). */
-export async function addArtist(mbid, { monitorNew = false } = {}) {
+/**
+ * Adds an artist to Lidarr without monitoring anything automatically (we pick albums ourselves).
+ * `soundtracks`: the artist is Various Artists and gets the metadata profile for soundtracks.
+ */
+export async function addArtist(mbid, { monitorNew = false, soundtracks = false } = {}) {
   const lookup = await lookupArtist(mbid);
   if (!lookup) throw new Error('Lidarr could not find the artist in its metadata database');
   const d = await getDefaults();
   return api('POST', '/artist', {
     ...lookup,
     qualityProfileId: d.qualityProfileId,
-    metadataProfileId: d.metadataProfileId,
+    metadataProfileId: soundtracks ? d.soundtrackMetadataProfileId : d.metadataProfileId,
     rootFolderPath: d.rootFolderPath,
     monitored: true,
     monitorNewItems: monitorNew ? 'all' : 'none',
@@ -118,10 +124,12 @@ export async function addArtist(mbid, { monitorNew = false } = {}) {
  * so this keeps requested albums wanted going forward. With `monitorNew` set (true/false) it also
  * decides whether new releases are monitored; left out, that setting is kept as it is.
  */
-export async function setArtistMonitoring(artist, { monitorNew } = {}) {
+export async function setArtistMonitoring(artist, { monitorNew, soundtracks = false } = {}) {
   const wanted = monitorNew === undefined ? artist.monitorNewItems : monitorNew ? 'all' : 'none';
-  if (artist.monitored && artist.monitorNewItems === wanted) return artist;
-  return api('PUT', `/artist/${artist.id}`, { ...artist, monitored: true, monitorNewItems: wanted });
+  // Various Artists follows the soundtrack profile, also when it was changed after the artist was added
+  const profile = soundtracks ? (await getDefaults()).soundtrackMetadataProfileId : artist.metadataProfileId;
+  if (artist.monitored && artist.monitorNewItems === wanted && artist.metadataProfileId === profile) return artist;
+  return api('PUT', `/artist/${artist.id}`, { ...artist, monitored: true, monitorNewItems: wanted, metadataProfileId: profile });
 }
 
 export const getAlbums = (artistId) => api('GET', `/album?artistId=${artistId}&includeAllArtistAlbums=true`);

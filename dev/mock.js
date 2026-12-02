@@ -87,8 +87,19 @@ http.createServer(async (req, res) => {
   json(res, 404, {});
 }).listen(18096, () => console.log('Mock Emby  : http://localhost:18096  (API key: emby-key)'));
 
+// MusicBrainz answers 503 when Tonearr's own lookups from the same machine use up the rate limit – wait and try again
+async function mbFetch(path) {
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch('https://musicbrainz.org/ws/2/' + path, { headers: { 'User-Agent': UA } }).catch(() => null);
+    if (attempt < 4 && (!r || r.status === 503 || r.status === 429)) { await new Promise((ok) => setTimeout(ok, 1500 * (attempt + 1))); continue; }
+    return r || { ok: false, json: async () => ({}) };
+  }
+}
+
 async function fetchMbAlbums(mbid) {
-  const r = await fetch(`https://musicbrainz.org/ws/2/release-group?artist=${mbid}&type=album&limit=100&fmt=json`, { headers: { 'User-Agent': UA } });
+  // Lidarr's metadata server lists no albums for Various Artists – soundtracks there are added one by one
+  if (mbid === '89ad4ac3-39f7-470e-963a-56509c546377') return [];
+  const r = await mbFetch(`release-group?artist=${mbid}&type=album&limit=100&fmt=json`);
   const d = await r.json();
   // Simulates a metadata profile that only includes studio albums – EPs and singles are added one by one
   return (d['release-groups'] || []).filter((g) => !(g['secondary-types'] || []).length);
@@ -121,10 +132,10 @@ http.createServer(async (req, res) => {
     if (p === '/system/status') return json(res, 200, { version: '2.9.0-mock' });
     if (p === '/rootfolder') return json(res, 200, [{ id: 1, path: '/music' }]);
     if (p === '/qualityprofile') return json(res, 200, [{ id: 1, name: 'Lossless' }, { id: 2, name: 'Standard' }]);
-    if (p === '/metadataprofile') return json(res, 200, [{ id: 1, name: 'Standard' }]);
+    if (p === '/metadataprofile') return json(res, 200, [{ id: 1, name: 'Standard' }, { id: 2, name: 'Soundtracks' }]);
     if (p === '/artist/lookup') {
       const mbid = u.searchParams.get('term').replace('lidarr:', '');
-      const r = await fetch(`https://musicbrainz.org/ws/2/artist/${mbid}?fmt=json`, { headers: { 'User-Agent': UA } });
+      const r = await mbFetch(`artist/${mbid}?fmt=json`);
       const a = await r.json();
       // Real pictures from Lidarr's metadata server, like Lidarr itself
       const meta = await fetch(`https://api.lidarr.audio/api/v0.4/artist/${mbid}`).then((x) => x.json()).catch(() => ({}));
@@ -162,7 +173,7 @@ http.createServer(async (req, res) => {
     }
     if (p === '/album/lookup') {
       const mbid = u.searchParams.get('term').replace('lidarr:', '');
-      const r = await fetch(`https://musicbrainz.org/ws/2/release-group/${mbid}?fmt=json`, { headers: { 'User-Agent': UA } });
+      const r = await mbFetch(`release-group/${mbid}?fmt=json`);
       if (!r.ok) return json(res, 200, []);
       const g = await r.json();
       return json(res, 200, [{ foreignAlbumId: g.id, title: g.title, albumType: g['primary-type'], artist: {} }]);

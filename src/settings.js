@@ -18,6 +18,7 @@ const FIELDS = {
   lidarrRootFolder: 'string',
   lidarrQualityProfileId: 'id',
   lidarrMetadataProfileId: 'id',
+  lidarrSoundtrackMetadataProfileId: 'id',
   autoApprove: 'bool',
   mbUserAgent: 'string',
   listenbrainzEnabled: 'bool',

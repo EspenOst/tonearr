@@ -4,11 +4,12 @@ A simple, Seerr-like request site for music.
 
 - **Sign in with your Emby account.** Emby administrators are administrators here too.
 - **Discover** suggests what to request: new and upcoming albums by artists you already have, their best-known albums you're missing, what's popular right now, and what other users have requested. Anything already on the server is left out.
-- **Search MusicBrainz** for artists, albums and songs.
+- **Search MusicBrainz** for artists, albums, songs and soundtracks. The *Soundtracks* tab finds a film's music by its title.
 - **Artist page** with albums, EPs, singles and other releases, newest first, with the rating from MusicBrainz users (shown from 3 votes). Pick what you want, click "Request", and optionally tick "Follow new releases".
 - **Lidarr** adds the artist without monitoring anything, then monitors and searches only for the albums you picked.
 - **Status** comes from Lidarr (searching, downloading with %, downloaded) and from the Emby library (available). Anything already in Emby is marked "Available" in search and can't be requested again.
-- **No "Various Artists" or "[unknown]".** Compilations credited to Various Artists, and releases by MusicBrainz' placeholder for an unknown artist, are hidden from search and can't be requested, since Lidarr would add them as one huge artist.
+- **Film music.** Soundtracks by a composer or band work like any other release. Soundtracks credited to Various Artists can be requested too: Lidarr's metadata server lists no albums for Various Artists, so Tonearr adds that artist to Lidarr without monitoring anything and then adds each requested soundtrack on its own. "Follow new releases" is never turned on for Various Artists.
+- **No other "Various Artists" or "[unknown]" releases.** Other compilations credited to Various Artists, and releases by MusicBrainz' placeholder for an unknown artist, are hidden from search and can't be requested. Various Artists has no artist page.
 - **Approval** is optional (`AUTO_APPROVE`). Administrators can approve, decline, retry and delete requests.
 - **Email notifications** (optional, off by default): administrators get an email when a request needs approval, and users can choose which status changes on their own requests they want an email about.
 - The app has no dependencies, just Node.js. Data is stored in a single JSON file (`/data/db.json`).
@@ -99,6 +100,7 @@ Data is stored in `./data` by default (`DATA_DIR`).
 ## Lidarr setup notes
 
 - **Metadata profile:** Lidarr only fetches the release types the metadata profile includes. When someone requests a release the profile leaves out, such as an EP or a single, Tonearr adds that one release to the artist in Lidarr directly, just like adding a single album from Lidarr's own search. Lidarr keeps it even though the profile leaves out the type, so the profile can stay at studio albums only.
+- **Metadata profile for soundtracks:** used for Various Artists, the only artist that gets soundtracks credited to Various Artists. If you have a profile with Soundtrack and Compilation (and Album) turned on, pick it here. Left at *Same as above*, Various Artists gets the regular profile, which works too, since each soundtrack is added on its own.
 - If root folder and profiles are set to "First available", the app uses the first root folder and the first profiles in Lidarr.
 - New artists are added with *Monitor: None*. Only the selected albums are monitored. A request also makes sure the artist itself is monitored, since Lidarr ignores monitored albums of an unmonitored artist, so requested albums stay wanted going forward.
 - **Follow new releases** is part of a request: when Tonearr sends the request to Lidarr, it also sets *Monitor New Albums: All* on the artist. Anyone can tick it on the artist page. An administrator can turn it on or off on a pending request before approving it.
@@ -156,6 +158,7 @@ Settings are saved to `/data/settings.json` from the web UI. Environment variabl
 | `LIDARR_ROOT_FOLDER` | first | Root folder for music |
 | `LIDARR_QUALITY_PROFILE_ID` | first | Quality profile ID |
 | `LIDARR_METADATA_PROFILE_ID` | first | Metadata profile ID |
+| `LIDARR_SOUNDTRACK_METADATA_PROFILE_ID` | same as above | Metadata profile ID for Various Artists (soundtracks) |
 | `AUTO_APPROVE` | `true` | `false` means an administrator must approve requests |
 | `MB_USER_AGENT` | generic | MusicBrainz asks for contact info here |
 | `LISTENBRAINZ_ENABLED` | `true` | `false` hides the ListenBrainz rows on Discover (new, upcoming, you might like, popular) |

@@ -3,6 +3,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import * as lidarr from './lidarr.js';
 import * as emby from './emby.js';
+import { VARIOUS_ARTISTS } from './musicbrainz.js';
 import { isSetupRequired, isLidarrConfigured } from './settings.js';
 
 const TO_PROCESS = new Set(['approved', 'waiting']);
@@ -31,8 +32,9 @@ export async function processRequest(req) {
   if (req.lidarrArtistId) artist = await lidarr.getArtist(req.lidarrArtistId).catch(() => null);
   if (!artist) artist = await lidarr.getArtistByMbid(req.artistMbid);
 
+  const soundtracks = req.artistMbid === VARIOUS_ARTISTS; // only soundtracks can be requested from Various Artists
   if (!artist) {
-    artist = await lidarr.addArtist(req.artistMbid, { monitorNew: req.monitorNew });
+    artist = await lidarr.addArtist(req.artistMbid, { monitorNew: req.monitorNew, soundtracks });
     for (const i of todo) i.status = 'waiting';
     db.updateRequest(req, { lidarrArtistId: artist.id, artistAddedByUs: true, error: '' });
     db.updateRequest(req, { status: computeStatus(req) });
@@ -42,7 +44,7 @@ export async function processRequest(req) {
 
   if (req.lidarrArtistId !== artist.id) req.lidarrArtistId = artist.id;
   // An artist already in Lidarr may be unmonitored – then Lidarr would never look for the albums again
-  artist = await lidarr.setArtistMonitoring(artist, { monitorNew: req.monitorNew ? true : undefined });
+  artist = await lidarr.setArtistMonitoring(artist, { monitorNew: req.monitorNew ? true : undefined, soundtracks });
 
   const albums = await lidarr.getAlbums(artist.id);
   const ready = [];
