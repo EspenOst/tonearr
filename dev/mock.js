@@ -118,16 +118,24 @@ async function fetchMbAlbums(mbid) {
 
 // "Finds" a release after 5 sec, downloads for 20 sec, imports, and Emby sees it 10 sec later
 function simulateSearch(a) {
-  setTimeout(() => { a.dlStart = Date.now(); }, 5000);
+  if (a.searching) return;
+  a.searching = true;
   setTimeout(() => {
-    a.dlStart = null;
-    a.files = 10;
-    const artist = artists.find((x) => x.id === a.artistId);
-    setTimeout(() => {
-      embyAlbums.push({ Id: 'e' + a.id, Name: a.title, AlbumArtist: artist.artistName, ProviderIds: { MusicBrainzReleaseGroup: a.foreignAlbumId } });
-      console.log(`[emby] ${a.title} added to the library`);
-    }, 10000);
-  }, 25000);
+    // Nothing found right away for an album that is no longer monitored – and Lidarr never looks again
+    if (!a.monitored) { a.searching = false; return console.log(`[lidarr] ${a.title} is not monitored – not grabbed`); }
+    a.dlStart = Date.now();
+    setTimeout(() => finishDownload(a), 20000);
+  }, 5000);
+}
+
+function finishDownload(a) {
+  a.dlStart = null;
+  a.files = 10;
+  const artist = artists.find((x) => x.id === a.artistId);
+  setTimeout(() => {
+    embyAlbums.push({ Id: 'e' + a.id, Name: a.title, AlbumArtist: artist.artistName, ProviderIds: { MusicBrainzReleaseGroup: a.foreignAlbumId } });
+    console.log(`[emby] ${a.title} added to the library`);
+  }, 10000);
 }
 
 function stats(a) {
@@ -167,6 +175,18 @@ http.createServer(async (req, res) => {
         }
         a.refreshing = false;
         console.log(`[lidarr] fetched ${albums.filter((x) => x.artistId === a.id).length} albums for ${a.artistName}`);
+        // Then the folder scan, after which Lidarr applies addOptions to every album of the artist – also
+        // ones monitored in the meantime – and clears them (ArtistScannedHandler)
+        setTimeout(() => {
+          const o = a.addOptions || {};
+          const keep = o.albumsToMonitor || [];
+          for (const x of albums.filter((y) => y.artistId === a.id)) {
+            if (keep.length) x.monitored = keep.includes(x.foreignAlbumId);
+            else if (o.monitor === 'none') x.monitored = false;
+          }
+          a.addOptions = null;
+          console.log(`[lidarr] post-add for ${a.artistName}: monitored ${albums.filter((y) => y.artistId === a.id && y.monitored).length} album(s)`);
+        }, 4000);
       }, 4000);
       return json(res, 201, a);
     }

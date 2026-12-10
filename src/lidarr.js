@@ -101,10 +101,12 @@ export async function lookupArtist(mbid) {
 }
 
 /**
- * Adds an artist to Lidarr without monitoring anything automatically (we pick albums ourselves).
+ * Adds an artist to Lidarr with only the requested albums (`albumMbids`) monitored.
+ * Lidarr applies these options after it has fetched the album list and scanned the artist's folder,
+ * and then unmonitors every album not in `albumMbids` – also any we monitored in the meantime.
  * `soundtracks`: the artist is Various Artists and gets the metadata profile for soundtracks.
  */
-export async function addArtist(mbid, { monitorNew = false, soundtracks = false } = {}) {
+export async function addArtist(mbid, { monitorNew = false, soundtracks = false, albumMbids = [] } = {}) {
   const lookup = await lookupArtist(mbid);
   if (!lookup) throw new Error('Lidarr could not find the artist in its metadata database');
   const d = await getDefaults();
@@ -115,9 +117,12 @@ export async function addArtist(mbid, { monitorNew = false, soundtracks = false 
     rootFolderPath: d.rootFolderPath,
     monitored: true,
     monitorNewItems: monitorNew ? 'all' : 'none',
-    addOptions: { monitor: 'none', searchForMissingAlbums: false },
+    addOptions: { monitor: 'none', albumsToMonitor: albumMbids, searchForMissingAlbums: false },
   });
 }
+
+/** True until Lidarr has applied the options the artist was added with (see addArtist). */
+export const isArtistBeingAdded = (artist) => !!artist?.addOptions;
 
 /**
  * Makes sure the artist is monitored – Lidarr only looks for monitored albums of monitored artists,

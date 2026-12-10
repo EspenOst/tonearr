@@ -34,7 +34,7 @@ export async function processRequest(req) {
 
   const soundtracks = req.artistMbid === VARIOUS_ARTISTS; // only soundtracks can be requested from Various Artists
   if (!artist) {
-    artist = await lidarr.addArtist(req.artistMbid, { monitorNew: req.monitorNew, soundtracks });
+    artist = await lidarr.addArtist(req.artistMbid, { monitorNew: req.monitorNew, soundtracks, albumMbids: todo.map((i) => i.mbid) });
     for (const i of todo) i.status = 'waiting';
     db.updateRequest(req, { lidarrArtistId: artist.id, artistAddedByUs: true, error: '' });
     db.updateRequest(req, { status: computeStatus(req) });
@@ -43,6 +43,16 @@ export async function processRequest(req) {
   }
 
   if (req.lidarrArtistId !== artist.id) req.lidarrArtistId = artist.id;
+  // Right after an artist is added, Lidarr unmonitors every album it wasn't asked for once it has scanned
+  // the artist – also albums monitored in the meantime, e.g. by another request. Wait until it is done.
+  if (lidarr.isArtistBeingAdded(artist) && todo.some((i) => (i.attempts || 0) < MAX_ATTEMPTS / 2)) {
+    for (const i of todo) {
+      i.status = 'waiting';
+      i.attempts = (i.attempts || 0) + 1;
+    }
+    db.updateRequest(req, { status: computeStatus(req) });
+    return;
+  }
   // An artist already in Lidarr may be unmonitored – then Lidarr would never look for the albums again
   artist = await lidarr.setArtistMonitoring(artist, { monitorNew: req.monitorNew ? true : undefined, soundtracks });
 
@@ -107,6 +117,7 @@ export async function syncStatuses() {
     queueByAlbum.set(q.albumId, prev ? { size: prev.size + (q.size || 0), sizeleft: prev.sizeleft + (q.sizeleft || 0) } : { size: q.size || 0, sizeleft: q.sizeleft || 0 });
   }
   const albumsByArtist = new Map();
+  const remonitor = [];
 
   for (const req of reqs) {
     let changed = false;
@@ -140,6 +151,13 @@ export async function syncStatuses() {
           } else {
             item.status = 'searching';
             item.progress = null;
+            // Unmonitored in Lidarr, e.g. by its post-add step before v0.3.15 – Lidarr would never grab it.
+            // Fixed once only, so an album someone unmonitors in Lidarr on purpose stays that way.
+            if (!album.monitored && !item.remonitored) {
+              item.remonitored = true;
+              remonitor.push(album.id);
+              changed = true;
+            }
           }
         }
       }
@@ -147,6 +165,11 @@ export async function syncStatuses() {
     }
     const status = computeStatus(req);
     if (changed || status !== req.status) db.updateRequest(req, { status });
+  }
+  if (remonitor.length) {
+    await lidarr.monitorAlbums(remonitor);
+    await lidarr.searchAlbums(remonitor);
+    console.log(`[worker] monitoring and searching again for ${remonitor.length} album(s) Lidarr had unmonitored`);
   }
 }
 
