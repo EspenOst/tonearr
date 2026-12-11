@@ -117,6 +117,7 @@ export async function syncStatuses() {
     queueByAlbum.set(q.albumId, prev ? { size: prev.size + (q.size || 0), sizeleft: prev.sizeleft + (q.sizeleft || 0) } : { size: q.size || 0, sizeleft: q.sizeleft || 0 });
   }
   const albumsByArtist = new Map();
+  const artistsById = new Map();
   const remonitor = [];
 
   for (const req of reqs) {
@@ -163,13 +164,29 @@ export async function syncStatuses() {
       }
       if (JSON.stringify([item.status, item.progress]) !== before) changed = true;
     }
+    // Lidarr only looks for monitored albums of monitored artists. Adding an artist with "Monitor: None"
+    // unmonitors the artist too, and before v0.3.15 Lidarr could undo Tonearr monitoring it again.
+    // Fixed once per request, like the albums above.
+    const searching = req.items.filter((i) => i.status === 'searching' && i.lidarrAlbumId);
+    if (needsLidarr && searching.length && req.lidarrArtistId && !req.artistRemonitored) {
+      if (!artistsById.has(req.lidarrArtistId)) artistsById.set(req.lidarrArtistId, await lidarr.getArtist(req.lidarrArtistId).catch(() => null));
+      const artist = artistsById.get(req.lidarrArtistId);
+      if (artist && !artist.monitored && !lidarr.isArtistBeingAdded(artist)) {
+        artistsById.set(artist.id, await lidarr.setArtistMonitoring(artist));
+        req.artistRemonitored = true;
+        changed = true;
+        remonitor.push(...searching.map((i) => i.lidarrAlbumId));
+        console.log(`[worker] #${req.id}: ${req.artistName} was not monitored in Lidarr – monitored it again`);
+      }
+    }
     const status = computeStatus(req);
     if (changed || status !== req.status) db.updateRequest(req, { status });
   }
   if (remonitor.length) {
-    await lidarr.monitorAlbums(remonitor);
-    await lidarr.searchAlbums(remonitor);
-    console.log(`[worker] monitoring and searching again for ${remonitor.length} album(s) Lidarr had unmonitored`);
+    const ids = [...new Set(remonitor)];
+    await lidarr.monitorAlbums(ids);
+    await lidarr.searchAlbums(ids);
+    console.log(`[worker] monitoring and searching again for ${ids.length} album(s) Lidarr had unmonitored`);
   }
 }
 

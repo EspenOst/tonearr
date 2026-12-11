@@ -122,7 +122,7 @@ function simulateSearch(a) {
   a.searching = true;
   setTimeout(() => {
     // Nothing found right away for an album that is no longer monitored – and Lidarr never looks again
-    if (!a.monitored) { a.searching = false; return console.log(`[lidarr] ${a.title} is not monitored – not grabbed`); }
+    if (!a.monitored || !artists.find((x) => x.id === a.artistId)?.monitored) { a.searching = false; return console.log(`[lidarr] ${a.title} or its artist is not monitored – not grabbed`); }
     a.dlStart = Date.now();
     setTimeout(() => finishDownload(a), 20000);
   }, 5000);
@@ -165,7 +165,8 @@ http.createServer(async (req, res) => {
     if (p === '/artist' && m === 'POST') {
       const b = await body(req);
       if (artists.some((a) => a.foreignArtistId === b.foreignArtistId)) return json(res, 400, [{ errorMessage: 'This artist has already been added' }]);
-      const a = { ...b, id: nextId++, refreshing: true };
+      // Like Lidarr's AddArtistService: "Monitor: None" unmonitors the artist itself as well
+      const a = { ...b, id: nextId++, refreshing: true, monitored: b.addOptions?.monitor === 'none' ? false : !!b.monitored };
       artists.push(a);
       console.log(`[lidarr] added artist ${a.artistName}`);
       // The album list arrives after a while (like a real "RefreshArtist")
